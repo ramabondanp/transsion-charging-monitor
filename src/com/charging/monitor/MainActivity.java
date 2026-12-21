@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private TextView heroSub;
     private TextView sysfsHeader;
     private AlertDialog sysfsDialog;
+    private ScrollView sysfsScrollView;
     private TextView sysfsDialogText;
     private Spanned lastNodesText;
     private int sysfsCount;
@@ -642,7 +643,12 @@ public class MainActivity extends Activity {
 
         lastNodesText = buildNodeList(charger);
         if (sysfsDialog != null && sysfsDialog.isShowing() && sysfsDialogText != null) {
+            // setText me-reset scroll ke atas; simpan & kembalikan posisi scroll
+            int sy = sysfsScrollView == null ? 0 : sysfsScrollView.getScrollY();
             sysfsDialogText.setText(lastNodesText);
+            if (sysfsScrollView != null) {
+                sysfsScrollView.post(() -> sysfsScrollView.scrollTo(0, sy));
+            }
             sysfsDialog.setTitle("Data sysfs mentah (" + sysfsCount + ")");
         }
         prevCharger = charger;
@@ -901,6 +907,7 @@ public class MainActivity extends Activity {
     /** Popup data sysfs mentah dengan ScrollView sendiri (bisa di-scroll). */
     private void showSysfsPopup() {
         ScrollView scroll = new ScrollView(this);
+        sysfsScrollView = scroll;
         sysfsDialogText = text("", 12, 0xFFB0BEC5, false);
         sysfsDialogText.setTypeface(Typeface.MONOSPACE);
         sysfsDialogText.setPadding(dp(16), dp(8), dp(16), dp(16));
