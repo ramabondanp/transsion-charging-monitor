@@ -19,7 +19,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -73,7 +72,6 @@ public class MainActivity extends Activity {
     private TextView nodesView;
     private GraphView graphView;
     private ProgressBar batteryBar;
-    private CheckBox autoBox;
     private final Button[] speedButtons = new Button[3];
     private int currentSpeedMode = -1;
     private int currentSpeedFront = 1;
@@ -196,29 +194,7 @@ public class MainActivity extends Activity {
         for (Button b : speedButtons) speedRow.addView(b);
         root.addView(speedRow);
 
-        LinearLayout controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams ctlLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ctlLp.topMargin = dp(6);
-        controls.setLayoutParams(ctlLp);
-
-        Button refreshBtn = new Button(this);
-        refreshBtn.setText("Refresh");
-        refreshBtn.setOnClickListener(v -> refreshAsync());
-        controls.addView(refreshBtn);
-
-        autoBox = new CheckBox(this);
-        autoBox.setText("Auto 1 detik");
-        autoBox.setTextColor(Color.WHITE);
-        autoBox.setChecked(true);
-        autoBox.setPadding(dp(16), 0, 0, 0);
-        autoBox.setOnCheckedChangeListener((b, checked) -> {
-            ui.removeCallbacks(tick);
-            if (checked && running) ui.post(tick);
-        });
-        controls.addView(autoBox);
-        root.addView(controls);
+        // Refresh otomatis selalu aktif (default) — tanpa tombol manual.
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
@@ -253,8 +229,7 @@ public class MainActivity extends Activity {
         super.onResume();
         running = true;
         ui.removeCallbacks(tick);
-        if (autoBox != null && autoBox.isChecked()) ui.post(tick);
-        else refreshAsync();
+        ui.post(tick); // auto-refresh 1 dtk selalu aktif
     }
 
     @Override protected void onPause() {
