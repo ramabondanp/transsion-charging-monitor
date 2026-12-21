@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private final Button[] speedButtons = new Button[3];
     private int currentSpeedMode = -1;
     private int currentSpeedFront = 1;
+    private boolean chargerPlugged;
 
     private Map<String, String> prevCharger;
     private boolean running;
@@ -289,13 +290,18 @@ public class MainActivity extends Activity {
         for (int i = 0; i < speedButtons.length; i++) {
             Button b = speedButtons[i];
             if (b == null) continue;
-            boolean active = (i + 1) == currentSpeedMode;
+            boolean active = chargerPlugged && (i + 1) == currentSpeedMode;
+            b.setEnabled(chargerPlugged);
             b.setBackgroundTintList(ColorStateList.valueOf(active ? 0xFF2E7D32 : 0xFF37474F));
         }
     }
 
     /** Tulis mode ke chgspeed_ctl via su (pertahankan angka depan), lalu read-back. */
     private void setChargeSpeed(final int mode) {
+        if (!chargerPlugged) {
+            Toast.makeText(this, "Tidak ada charger", Toast.LENGTH_SHORT).show();
+            return;
+        }
         exec.execute(() -> {
             String val = currentSpeedFront + ":" + mode;
             boolean ok = writeChargeSpeed(val, mode);
@@ -668,23 +674,41 @@ public class MainActivity extends Activity {
         Double ichgMa = firstNum(c, "ADC_Charging_Current", "charging_current");
         Double vbus = vbusMv == null ? null : vbusMv / 1000.0;
         Double ichg = ichgMa == null ? null : ichgMa / 1000.0;
-
-        setMetric("vbus", vbus == null ? "--" : fmt("%.2f V", vbus),
-                vbusMv == null ? "" : vbusMv.longValue() + " mV");
-        setMetric("arus", ichg == null ? "--" : fmt("%.2f A", ichg),
-                ichgMa == null ? "" : ichgMa.longValue() + " mA");
-        setMetric("daya", (vbus == null || ichg == null) ? "--" : fmt("%.1f W", vbus * ichg),
-                (vbus == null || ichg == null) ? "" : "VBUS x I");
-
-        if (graphView != null) {
-            graphView.addSample(
-                    (vbus == null || ichg == null) ? null : vbus.floatValue() * ichg.floatValue(),
-                    ichg == null ? null : ichg.floatValue());
-            graphView.invalidate();
-        }
-
+        // Tanpa charger, VBUS ~0 dan arus ADC negatif (cermin arus baterai);
+        // arus/daya baterai (current_now) tetap berguna dipantau saat discharging.
+        boolean plugged = vbusMv != null && vbusMv >= 500;
+        chargerPlugged = plugged;
         Double vbUv = num(b, "voltage_now");
         Double ibUa = num(b, "current_now");
+
+        setMetric("vbus", !plugged || vbus == null ? "--" : fmt("%.2f V", vbus),
+                plugged && vbusMv != null ? vbusMv.longValue() + " mV" : "tanpa charger");
+        if (!plugged && ibUa != null) {
+            setMetric("arus", fmt("%.2f A", ibUa / 1e6),
+                    (ibUa.longValue() / 1000) + " mA • baterai");
+            setMetric("daya", vbUv == null ? "--"
+                            : fmt("%.1f W", Math.abs((vbUv / 1e6) * (ibUa / 1e6))),
+                    vbUv == null ? "" : "dari baterai");
+        } else {
+            setMetric("arus", !plugged || ichg == null ? "--" : fmt("%.2f A", ichg),
+                    !plugged || ichgMa == null ? "" : ichgMa.longValue() + " mA");
+            setMetric("daya", !plugged || vbus == null || ichg == null ? "--" : fmt("%.1f W", vbus * ichg),
+                    !plugged || vbus == null || ichg == null ? "" : "VBUS x I");
+        }
+
+        if (graphView != null) {
+            Float dayaSample = null;
+            Float arusSample = null;
+            if (plugged && vbus != null && ichg != null) {
+                dayaSample = vbus.floatValue() * ichg.floatValue();
+                arusSample = ichg.floatValue();
+            } else if (!plugged && vbUv != null && ibUa != null) {
+                dayaSample = (float) Math.abs((vbUv / 1e6) * (ibUa / 1e6));
+                arusSample = (float) Math.abs(ibUa / 1e6);
+            }
+            graphView.addSample(dayaSample, arusSample);
+            graphView.invalidate();
+        }
         String battSub = "";
         if (ibUa != null) battSub = fmt("%+.2f A", ibUa / 1e6)
                 + (vbUv != null ? fmt(" (~%.1f W)", vbUv / 1e6 * Math.abs(ibUa) / 1e6) : "");
@@ -698,7 +722,7 @@ public class MainActivity extends Activity {
 
         String ct = c.get("Charger_Type");
         String pd = c.get("pd_type");
-        String tipeValue = pd != null ? pd : (ct != null ? ct : "--");
+        String tipeValue = !plugged ? "--" : (pd != null ? pd : (ct != null ? ct : "--"));
         // Charging_mode (ALG_NOT_RUNNING) tidak berguna — tidak ditampilkan.
         // chgspeed_ctl "x:y": angka belakang y=1 hyper, 2 normal/smart, 3 low-temp.
         String tipeSub = "";
@@ -706,8 +730,8 @@ public class MainActivity extends Activity {
         currentSpeedMode = chargeSpeedMode(c.get("chgspeed_ctl"));
         currentSpeedFront = chargeSpeedFront(c.get("chgspeed_ctl"));
         updateSpeedButtons();
-        if (speed != null) tipeSub = speed;
-        if (ct != null) tipeSub += (tipeSub.isEmpty() ? "" : " • ") + "Type " + ct;
+        if (plugged && speed != null) tipeSub = speed;
+        if (plugged && ct != null) tipeSub += (tipeSub.isEmpty() ? "" : " • ") + "Type " + ct;
         setMetric("tipe", tipeValue, tipeSub);
     }
 
@@ -771,11 +795,18 @@ public class MainActivity extends Activity {
 
             int n = daya.size();
             if (n < 2) {
-                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setColor(0xFF90A4AE);
-                p.setTextSize(13 * density);
-                String msg = "Menunggu data...";
-                canvas.drawText(msg, (w - p.measureText(msg)) / 2, h / 2f, p);
+                drawCentered(canvas, w, h, density, "Menunggu data...");
+                return;
+            }
+            boolean anyData = false;
+            for (Float v : daya) {
+                if (v != null) {
+                    anyData = true;
+                    break;
+                }
+            }
+            if (!anyData) {
+                drawCentered(canvas, w, h, density, "Charger tidak terhubung");
                 return;
             }
 
@@ -784,6 +815,13 @@ public class MainActivity extends Activity {
             float stepX = w / (float) Math.max(1, Math.min(59, n - 1));
             drawSeries(canvas, daya, maxOf(daya, 10f), 0xFF66BB6A, w, h, stepX, density, true);
             drawSeries(canvas, arus, maxOf(arus, 1f), 0xFFFFA726, w, h, stepX, density, false);
+        }
+
+        private void drawCentered(Canvas canvas, int w, int h, float density, String msg) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF90A4AE);
+            p.setTextSize(13 * density);
+            canvas.drawText(msg, (w - p.measureText(msg)) / 2, h / 2f, p);
         }
 
         private float maxOf(List<Float> values, float min) {
@@ -810,7 +848,7 @@ public class MainActivity extends Activity {
                     continue;
                 }
                 float x = w - (values.size() - 1 - i) * stepX;
-                float y = h - (v / max) * (h - 4 * density);
+                float y = Math.max(0, Math.min(h, h - (v / max) * (h - 4 * density)));
                 if (!hasPoint) {
                     firstX = x;
                     hasPoint = true;
