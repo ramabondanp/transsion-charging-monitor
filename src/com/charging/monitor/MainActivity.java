@@ -61,6 +61,9 @@ public class MainActivity extends Activity {
     private TextView heroPercent;
     private TextView heroStatus;
     private TextView heroSub;
+    private TextView sysfsHeader;
+    private boolean sysfsExpanded;
+    private int sysfsCount;
     private final Map<String, TextView[]> metricViews = new LinkedHashMap<>();
     private TextView nodesView;
     private ProgressBar batteryBar;
@@ -174,10 +177,24 @@ public class MainActivity extends Activity {
         scrollLp.topMargin = dp(8);
         scroll.setLayoutParams(scrollLp);
 
+        // Section sysfs mentah: default tertutup, tap header untuk membuka
+        LinearLayout bottomCol = new LinearLayout(this);
+        bottomCol.setOrientation(LinearLayout.VERTICAL);
+        sysfsHeader = text("▸ Data sysfs mentah", 14, Color.WHITE, true);
+        sysfsHeader.setPadding(dp(4), dp(10), dp(4), dp(6));
+        sysfsHeader.setOnClickListener(v -> {
+            sysfsExpanded = !sysfsExpanded;
+            nodesView.setVisibility(sysfsExpanded ? View.VISIBLE : View.GONE);
+            refreshSysfsHeader();
+        });
+        bottomCol.addView(sysfsHeader);
+
         nodesView = text("", 12, 0xFFB0BEC5, false);
         nodesView.setTypeface(Typeface.MONOSPACE);
         nodesView.setPadding(dp(4), dp(4), dp(4), dp(24));
-        scroll.addView(nodesView);
+        nodesView.setVisibility(View.GONE); // default tertutup
+        bottomCol.addView(nodesView);
+        scroll.addView(bottomCol);
         root.addView(scroll);
 
         setContentView(root);
@@ -452,11 +469,15 @@ public class MainActivity extends Activity {
 
     private Spanned buildNodeList(Map<String, String> charger) {
         List<String> keys = new ArrayList<>(charger.keySet());
-        keys.removeIf(k -> k.equalsIgnoreCase("Charging_mode")); // sembunyikan ALG_NOT_RUNNING
+        // Sembunyikan Charging_mode (ALG_NOT_RUNNING) dan noise: kosong/ERR/(null)
+        keys.removeIf(k -> k.equalsIgnoreCase("Charging_mode")
+                || isNoiseValue(charger.get(k)));
         Collections.sort(keys);
+        sysfsCount = keys.size();
+        refreshSysfsHeader();
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append("Semua node charger_sysfs (").append(String.valueOf(keys.size()))
-          .append(" file) — baris kuning = berubah\n\n");
+        sb.append("Baris kuning = berubah\n\n");
+        if (keys.isEmpty()) sb.append("(tidak ada node bermakna)\n");
         int nameW = 0;
         for (String k : keys) nameW = Math.max(nameW, k.length());
         for (String k : keys) {
@@ -472,6 +493,18 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------- helpers
+    private void refreshSysfsHeader() {
+        if (sysfsHeader == null) return;
+        sysfsHeader.setText((sysfsExpanded ? "▾ " : "▸ ") + "Data sysfs mentah ("
+                + sysfsCount + (sysfsExpanded ? ")" : ") — tap untuk membuka"));
+    }
+
+    private static boolean isNoiseValue(String v) {
+        if (v == null) return true;
+        String s = v.trim();
+        return s.isEmpty() || s.equalsIgnoreCase("ERR") || s.equals("(null)");
+    }
+
     private static boolean isBatteryKey(String name) {
         for (String k : BATTERY_KEYS) if (k.equals(name)) return true;
         return false;
