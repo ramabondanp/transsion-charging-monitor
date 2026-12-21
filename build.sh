@@ -15,10 +15,12 @@ KEYSTORE="debug.keystore"
 rm -rf build
 mkdir -p build/classes build/dex
 
-echo "[1/5] aapt2 link (manifest -> apk kosong)"
+echo "[1/5] aapt2 compile res + link (manifest -> apk kosong)"
+aapt2 compile --dir res -o build/res.zip
 aapt2 link -o build/app-unsigned.apk -I "$SDK_JAR" \
     --manifest AndroidManifest.xml \
-    --min-sdk-version 24 --target-sdk-version 36
+    --min-sdk-version 24 --target-sdk-version 36 \
+    build/res.zip
 
 echo "[2/5] javac"
 javac --release 8 -cp "$SDK_JAR" -d build/classes \
