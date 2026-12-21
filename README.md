@@ -5,7 +5,9 @@ Aplikasi kecil untuk melihat kondisi baterai dan pengisian daya HP secara langsu
 ## Cara pakai
 
 1. Buka aplikasi **Charging Monitor** dari ikonnya (gambar baterai + petir) di daftar aplikasi.
-2. Pertama kali dibuka, HP akan menanyakan izin root — tap **Izinkan / Allow**. Izin ini wajib supaya aplikasi bisa membaca data baterai; tanpa izin, datanya tidak akan muncul.
+2. Pertama kali dibuka, aplikasi butuh izin root supaya bisa membaca data baterai — tanpa izin, datanya tidak akan muncul. Caranya tergantung jenis root di HP:
+   - **KernelSU:** tidak ada popup izin. Buka aplikasi **KernelSU**, masuk ke menu Superuser/Root, cari **Charging Monitor**, lalu aktifkan izinnya. Setelah itu buka lagi aplikasi ini.
+   - **Magisk:** biasanya muncul popup izin — tap **Izinkan / Allow**.
 3. Setelah itu aplikasi langsung jalan sendiri. Tidak ada tombol yang perlu dipencet — tutup aplikasi cukup dengan swipe keluar dari menu Recent, atau tekan tombol Home.
 
 ## Membaca layar
@@ -48,7 +50,7 @@ Bagian **"Data sysfs mentah"** yang tertutup secara default adalah angka-angka d
 
 ## Kalau ada masalah
 
-- **Layar kosong / angka tidak muncul:** izin root untuk aplikasi ini belum diberikan atau ditolak. Buka aplikasi KernelSU/Magisk, cari **Charging Monitor**, aktifkan izin root-nya, lalu buka lagi aplikasi ini.
+- **Layar kosong / angka tidak muncul:** izin root untuk aplikasi ini belum diberikan. Di KernelSU izin harus diaktifkan manual (tidak ada popup): buka aplikasi **KernelSU** → menu Superuser/Root → cari **Charging Monitor** → aktifkan, lalu buka lagi aplikasi ini. Di Magisk, tap **Izinkan / Allow** pada popup yang muncul.
 - **Kartu VBUS/ARUS/DAYA/TIPE menampilkan "--":** itu normal saat charger tidak tercolok. Colokkan charger, kartunya akan terisi sendiri.
 - **Baru dibuka terasa lambat beberapa detik:** normal, aplikasi sedang membaca data pertama kali. Setelah itu update-nya per detik.
 
