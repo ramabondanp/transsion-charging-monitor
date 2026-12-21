@@ -1,0 +1,12 @@
+# Artefak build (dibuat ulang oleh ./build.sh)
+build/
+*.apk
+*.idsig
+
+# Kunci signing — jangan pernah di-commit
+debug.keystore
+*.keystore
+
+# File temp / verifikasi
+screen.png
+win.xml
