@@ -1,8 +1,12 @@
 package com.charging.monitor;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -66,6 +70,7 @@ public class MainActivity extends Activity {
     private int sysfsCount;
     private final Map<String, TextView[]> metricViews = new LinkedHashMap<>();
     private TextView nodesView;
+    private GraphView graphView;
     private ProgressBar batteryBar;
     private CheckBox autoBox;
 
@@ -146,6 +151,33 @@ public class MainActivity extends Activity {
         root.addView(metricRow(
                 metricCard("suhu", "SUHU", 0, dp(4)),
                 metricCard("tipe", "TIPE CHARGER", dp(4), 0)));
+
+        // Grafik live 60 detik terakhir: daya (hijau, fill) + arus (amber).
+        // VBUS tidak digambar karena relatif stabil di ~9 V (garis datar).
+        LinearLayout graphCard = new LinearLayout(this);
+        graphCard.setOrientation(LinearLayout.VERTICAL);
+        graphCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        graphCard.setBackground(cardBg(0xFF1B2836));
+        LinearLayout.LayoutParams gcLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gcLp.topMargin = dp(8);
+        graphCard.setLayoutParams(gcLp);
+
+        LinearLayout graphHeader = new LinearLayout(this);
+        TextView graphTitle = text("Grafik 60 detik terakhir", 12, 0xFF90A4AE, true);
+        LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        graphTitle.setLayoutParams(gtLp);
+        graphHeader.addView(graphTitle);
+        graphHeader.addView(text("● Daya", 11, 0xFF66BB6A, false));
+        graphHeader.addView(text("  ● Arus", 11, 0xFFFFA726, false));
+        graphCard.addView(graphHeader);
+
+        graphView = new GraphView(this);
+        graphView.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(110)));
+        graphCard.addView(graphView);
+        root.addView(graphCard);
 
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -458,6 +490,13 @@ public class MainActivity extends Activity {
         setMetric("daya", (vbus == null || ichg == null) ? "--" : fmt("%.1f W", vbus * ichg),
                 (vbus == null || ichg == null) ? "" : "VBUS x I");
 
+        if (graphView != null) {
+            graphView.addSample(
+                    (vbus == null || ichg == null) ? null : vbus.floatValue() * ichg.floatValue(),
+                    ichg == null ? null : ichg.floatValue());
+            graphView.invalidate();
+        }
+
         Double vbUv = num(b, "voltage_now");
         Double ibUa = num(b, "current_now");
         String battSub = "";
@@ -502,6 +541,107 @@ public class MainActivity extends Activity {
                     start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
+    }
+
+    /** Grafik garis 60 sampel terakhir (~60 dtk): daya (fill) + arus, skala auto. */
+    static class GraphView extends View {
+        private final List<Float> daya = new ArrayList<>();
+        private final List<Float> arus = new ArrayList<>();
+
+        GraphView(Context context) {
+            super(context);
+        }
+
+        void addSample(Float d, Float a) {
+            daya.add(d);
+            arus.add(a);
+            while (daya.size() > 60) {
+                daya.remove(0);
+                arus.remove(0);
+            }
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w == 0 || h == 0) return;
+            float density = getResources().getDisplayMetrics().density;
+
+            Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+            grid.setColor(0xFF37474F);
+            grid.setStrokeWidth(density);
+            for (int i = 1; i <= 3; i++) {
+                float y = h * i / 4f;
+                canvas.drawLine(0, y, w, y, grid);
+            }
+
+            int n = daya.size();
+            if (n < 2) {
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(0xFF90A4AE);
+                p.setTextSize(13 * density);
+                String msg = "Menunggu data...";
+                canvas.drawText(msg, (w - p.measureText(msg)) / 2, h / 2f, p);
+                return;
+            }
+
+            // Sampel sedikit -> direntangkan selebar view (langsung terlihat
+            // penuh); setelah 60 sampel, spacing mengunci ke w/59.
+            float stepX = w / (float) Math.max(1, Math.min(59, n - 1));
+            drawSeries(canvas, daya, maxOf(daya, 10f), 0xFF66BB6A, w, h, stepX, density, true);
+            drawSeries(canvas, arus, maxOf(arus, 1f), 0xFFFFA726, w, h, stepX, density, false);
+        }
+
+        private float maxOf(List<Float> values, float min) {
+            float m = min;
+            for (Float v : values) if (v != null) m = Math.max(m, v);
+            return m * 1.15f;
+        }
+
+        private void drawSeries(Canvas canvas, List<Float> values, float max, int color,
+                                int w, int h, float stepX, float density, boolean fill) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(color);
+            p.setStrokeWidth(2.2f * density);
+            p.setStyle(Paint.Style.STROKE);
+            Path path = new Path();
+            boolean penDown = false;
+            float firstX = 0;
+            float lastX = 0;
+            boolean hasPoint = false;
+            for (int i = 0; i < values.size(); i++) {
+                Float v = values.get(i);
+                if (v == null) {
+                    penDown = false;
+                    continue;
+                }
+                float x = w - (values.size() - 1 - i) * stepX;
+                float y = h - (v / max) * (h - 4 * density);
+                if (!hasPoint) {
+                    firstX = x;
+                    hasPoint = true;
+                }
+                lastX = x;
+                if (!penDown) {
+                    path.moveTo(x, y);
+                    penDown = true;
+                } else {
+                    path.lineTo(x, y);
+                }
+            }
+            if (fill && hasPoint) {
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setColor((color & 0x00FFFFFF) | 0x33000000);
+                fp.setStyle(Paint.Style.FILL);
+                Path fillPath = new Path(path);
+                fillPath.lineTo(lastX, h);
+                fillPath.lineTo(firstX, h);
+                fillPath.close();
+                canvas.drawPath(fillPath, fp);
+            }
+            canvas.drawPath(path, p);
+        }
     }
 
     // -------------------------------------------------------------- helpers
