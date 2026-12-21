@@ -312,13 +312,16 @@ public class MainActivity extends Activity {
         return s;
     }
 
-    /** Satu panggilan `su` untuk semua file: marker __NODE__path / __END__. */
+    /**
+     * Satu panggilan `su` untuk semua file: satu proses `head -v` membaca
+     * semua file sekaligus (header ==> path <== per file).
+     * Cara lama (printf + cat per file) butuh ~4,3 dtk/poll; cara ini ~0,07 dtk.
+     */
     private Map<String, String> readViaRoot() {
         String script =
-                "for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/*; do "
-              + "[ -f \"$f\" ] || continue; "
-              + "printf '__NODE__%s\\n' \"$f\"; cat \"$f\" 2>/dev/null; "
-              + "printf '\\n__END__\\n'; done";
+                "set --; for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/*; do "
+              + "[ -f \"$f\" ] && set -- \"$@\" \"$f\"; done; "
+              + "[ $# -gt 0 ] && head -v -n 1000 \"$@\" 2>/dev/null; true";
         try {
             Process p = new ProcessBuilder("su", "-c", script)
                     .redirectErrorStream(true).start();
@@ -331,28 +334,30 @@ public class MainActivity extends Activity {
                 p.destroyForcibly();
                 return null;
             }
-            if (p.exitValue() != 0) return null;
-            return parseDump(out.toString());
+            // Exit code diabaikan: sebagian node memang error dibaca (I/O
+            // error/kosong), tapi node lain tetap valid di output yang sama.
+            Map<String, String> parsed = parseDump(out.toString());
+            return parsed.isEmpty() ? null : parsed;
         } catch (Exception e) {
             return null;
         }
     }
 
+    /** Parse output `head -v`: header "==> /path <==" diikuti isi file. */
     private Map<String, String> parseDump(String dump) {
         Map<String, String> out = new LinkedHashMap<>();
         String path = null;
         StringBuilder buf = null;
         for (String line : dump.split("\n", -1)) {
-            if (line.startsWith("__NODE__")) {
-                path = line.substring("__NODE__".length()).trim();
+            if (line.startsWith("==> ") && line.endsWith(" <==")) {
+                if (path != null) out.put(path, buf.toString().trim());
+                path = line.substring(4, line.length() - 4).trim();
                 buf = new StringBuilder();
-            } else if (line.trim().equals("__END__") && path != null) {
-                out.put(path, buf.toString().trim());
-                path = null;
             } else if (path != null) {
                 buf.append(line).append('\n');
             }
         }
+        if (path != null) out.put(path, buf.toString().trim());
         return out;
     }
 
