@@ -28,7 +28,7 @@ Kartu-kartu kecil di bawahnya:
 - **DAYA** — kekuatan cas dalam Watt. Semakin besar, semakin cepat baterai keisi. Saat tidak ngecas, angka ini menunjukkan daya yang sedang dipakai HP dari baterai.
 - **BATERAI** — tegangan baterai itu sendiri, plus arus keluar-masuknya.
 - **SUHU** — panas baterai sekarang. Di atas 40°C itu sudah mulai panas; di atas 45°C sebaiknya pelankan kecepatan cas (lihat bagian tombol di bawah).
-- **TIPE CHARGER** — jenis charger yang terdeteksi (di HP ini "PD with PPS") dan mode kecepatan cas yang sedang aktif.
+- **TIPE CHARGER** — jenis charger yang terdeteksi (misalnya "PD with PPS" dari charger USB-C, atau "USB DCP" dari powerbank) dan mode kecepatan cas yang sedang aktif.
 
 ## Grafik di tengah layar
 

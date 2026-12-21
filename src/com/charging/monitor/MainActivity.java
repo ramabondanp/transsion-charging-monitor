@@ -57,6 +57,8 @@ public class MainActivity extends Activity {
 
     private static final String CHARGER_DIR = "/sys/charger/charger_sysfs";
     private static final String BATTERY_DIR = "/sys/class/power_supply/battery";
+    private static final String CHARGER_PS_DIR = "/sys/class/power_supply/charger";
+    private static final String[] CHARGER_PS_KEYS = {"type", "status", "online", "usb_type"};
     private static final String[] BATTERY_KEYS = {
             "status", "capacity", "voltage_now", "current_now", "current_avg",
             "temp", "health", "cycle_count", "charge_counter", "charge_full",
@@ -539,7 +541,8 @@ public class MainActivity extends Activity {
     }
 
     private String headCommand() {
-        return "set --; for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/*; do "
+        return "set --; for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/* "
+              + CHARGER_PS_DIR + "/*; do "
               + "[ -f \"$f\" ] && set -- \"$@\" \"$f\"; done; "
               + "[ $# -gt 0 ] && head -v -n 1000 \"$@\" 2>/dev/null; true";
     }
@@ -602,7 +605,7 @@ public class MainActivity extends Activity {
     /** Fallback tanpa root (di sebagian ROM node charger terbuka sebagian). */
     private Map<String, String> readDirect() {
         Map<String, String> out = new LinkedHashMap<>();
-        for (String dir : new String[]{CHARGER_DIR, BATTERY_DIR}) {
+        for (String dir : new String[]{CHARGER_DIR, BATTERY_DIR, CHARGER_PS_DIR}) {
             File d = new File(dir);
             File[] files = d.listFiles();
             if (files == null) continue;
@@ -626,20 +629,23 @@ public class MainActivity extends Activity {
     private void updateUI(Snapshot s) {
         Map<String, String> charger = new LinkedHashMap<>();
         Map<String, String> battery = new LinkedHashMap<>();
+        Map<String, String> chargerPs = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : s.raw.entrySet()) {
             String name = new File(e.getKey()).getName();
             if (e.getKey().startsWith(CHARGER_DIR)) charger.put(name, e.getValue());
             else if (e.getKey().startsWith(BATTERY_DIR)
                     && isBatteryKey(name)) battery.put(name, e.getValue());
+            else if (e.getKey().startsWith(CHARGER_PS_DIR)
+                    && isChargerPsKey(name)) chargerPs.put(name, e.getValue());
         }
 
         String now = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         statusView.setText(s.viaRoot
                 ? "Root: OK (su)   •   update " + now
                 : "Root: GAGAL via su — izinkan app ini di KernelSU/Magisk, "
-                  + "lalu tekan Refresh   •   fallback direct   •   " + now);
+                  + "lalu buka lagi app ini   •   fallback direct   •   " + now);
 
-        updateSummary(charger, battery);
+        updateSummary(charger, battery, chargerPs);
 
         lastNodesText = buildNodeList(charger);
         if (sysfsDialog != null && sysfsDialog.isShowing() && sysfsDialogText != null) {
@@ -654,7 +660,8 @@ public class MainActivity extends Activity {
         prevCharger = charger;
     }
 
-    private void updateSummary(Map<String, String> c, Map<String, String> b) {
+    private void updateSummary(Map<String, String> c, Map<String, String> b,
+                               Map<String, String> p) {
         Double capD = num(b, "capacity");
         int cap = capD == null ? -1 : capD.intValue();
         String status = b.get("status");
@@ -745,7 +752,20 @@ public class MainActivity extends Activity {
 
         String ct = c.get("Charger_Type");
         String pd = c.get("pd_type");
-        String tipeValue = !plugged ? "--" : (pd != null ? pd : (ct != null ? ct : "--"));
+        // pd_type berisi literal "None" saat tidak ada PD (mis. powerbank USB DCP);
+        // perlakukan sebagai tidak ada, lalu pakai deteksi USB dari power_supply.
+        boolean pdNone = pd == null || pd.trim().isEmpty()
+                || pd.trim().equalsIgnoreCase("None");
+        String tipeValue;
+        if (!plugged) {
+            tipeValue = "--";
+        } else if (!pdNone) {
+            tipeValue = pd.trim();
+        } else {
+            String psLabel = friendlyChargerType(p.get("type"));
+            tipeValue = psLabel != null ? psLabel
+                    : (ct != null && !ct.trim().equals("0") ? "Type " + ct.trim() : "--");
+        }
         // Charging_mode (ALG_NOT_RUNNING) tidak berguna — tidak ditampilkan.
         // chgspeed_ctl "x:y": angka belakang y=1 hyper, 2 normal/smart, 3 low-temp.
         String tipeSub = "";
@@ -943,6 +963,27 @@ public class MainActivity extends Activity {
     private static boolean isBatteryKey(String name) {
         for (String k : BATTERY_KEYS) if (k.equals(name)) return true;
         return false;
+    }
+
+    private static boolean isChargerPsKey(String name) {
+        for (String k : CHARGER_PS_KEYS) if (k.equals(name)) return true;
+        return false;
+    }
+
+    /** Label ramah dari power_supply charger/type, mis. USB_DCP -> "USB DCP". */
+    private static String friendlyChargerType(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.isEmpty() || t.equalsIgnoreCase("Unknown")) return null;
+        switch (t.toUpperCase(Locale.US)) {
+            case "USB_DCP": return "USB DCP";
+            case "USB_CDP": return "USB CDP";
+            case "USB_SDP": return "USB SDP";
+            case "USB_PD": return "USB PD";
+            case "AC": return "AC";
+            case "WIRELESS": return "Wireless";
+            default: return t;
+        }
     }
 
     private static String flat(String v, int limit) {
