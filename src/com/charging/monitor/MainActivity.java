@@ -1,6 +1,7 @@
 package com.charging.monitor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -18,6 +19,7 @@ import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -70,10 +72,11 @@ public class MainActivity extends Activity {
     private TextView heroStatus;
     private TextView heroSub;
     private TextView sysfsHeader;
-    private boolean sysfsExpanded;
+    private AlertDialog sysfsDialog;
+    private TextView sysfsDialogText;
+    private Spanned lastNodesText;
     private int sysfsCount;
     private final Map<String, TextView[]> metricViews = new LinkedHashMap<>();
-    private TextView nodesView;
     private GraphView graphView;
     private ProgressBar batteryBar;
     private final Button[] speedButtons = new Button[3];
@@ -211,31 +214,15 @@ public class MainActivity extends Activity {
 
         // Refresh otomatis selalu aktif (default) — tanpa tombol manual.
 
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        scrollLp.topMargin = dp(8);
-        scroll.setLayoutParams(scrollLp);
-
-        // Section sysfs mentah: default tertutup, tap header untuk membuka
-        LinearLayout bottomCol = new LinearLayout(this);
-        bottomCol.setOrientation(LinearLayout.VERTICAL);
-        sysfsHeader = text("▸ Data sysfs mentah", 14, Color.WHITE, true);
-        sysfsHeader.setPadding(dp(4), dp(10), dp(4), dp(6));
-        sysfsHeader.setOnClickListener(v -> {
-            sysfsExpanded = !sysfsExpanded;
-            nodesView.setVisibility(sysfsExpanded ? View.VISIBLE : View.GONE);
-            refreshSysfsHeader();
-        });
-        bottomCol.addView(sysfsHeader);
-
-        nodesView = text("", 12, 0xFFB0BEC5, false);
-        nodesView.setTypeface(Typeface.MONOSPACE);
-        nodesView.setPadding(dp(4), dp(4), dp(4), dp(24));
-        nodesView.setVisibility(View.GONE); // default tertutup
-        bottomCol.addView(nodesView);
-        scroll.addView(bottomCol);
-        root.addView(scroll);
+        // Data sysfs mentah dibuka sebagai popup yang bisa di-scroll
+        sysfsHeader = text("Data sysfs mentah", 14, Color.WHITE, true);
+        sysfsHeader.setPadding(dp(4), dp(12), dp(4), dp(12));
+        sysfsHeader.setOnClickListener(v -> showSysfsPopup());
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        shLp.topMargin = dp(4);
+        sysfsHeader.setLayoutParams(shLp);
+        root.addView(sysfsHeader);
 
         setContentView(root);
     }
@@ -627,7 +614,11 @@ public class MainActivity extends Activity {
 
         updateSummary(charger, battery);
 
-        nodesView.setText(buildNodeList(charger));
+        lastNodesText = buildNodeList(charger);
+        if (sysfsDialog != null && sysfsDialog.isShowing() && sysfsDialogText != null) {
+            sysfsDialogText.setText(lastNodesText);
+            sysfsDialog.setTitle("Data sysfs mentah (" + sysfsCount + ")");
+        }
         prevCharger = charger;
     }
 
@@ -878,8 +869,36 @@ public class MainActivity extends Activity {
     // -------------------------------------------------------------- helpers
     private void refreshSysfsHeader() {
         if (sysfsHeader == null) return;
-        sysfsHeader.setText((sysfsExpanded ? "▾ " : "▸ ") + "Data sysfs mentah ("
-                + sysfsCount + (sysfsExpanded ? ")" : ") — tap untuk membuka"));
+        sysfsHeader.setText("Data sysfs mentah (" + sysfsCount + ")  ›");
+    }
+
+    /** Popup data sysfs mentah dengan ScrollView sendiri (bisa di-scroll). */
+    private void showSysfsPopup() {
+        ScrollView scroll = new ScrollView(this);
+        sysfsDialogText = text("", 12, 0xFFB0BEC5, false);
+        sysfsDialogText.setTypeface(Typeface.MONOSPACE);
+        sysfsDialogText.setPadding(dp(16), dp(8), dp(16), dp(16));
+        sysfsDialogText.setTextIsSelectable(true);
+        if (lastNodesText != null) sysfsDialogText.setText(lastNodesText);
+        scroll.addView(sysfsDialogText);
+
+        sysfsDialog = new AlertDialog.Builder(this)
+                .setTitle("Data sysfs mentah (" + sysfsCount + ")")
+                .setView(scroll)
+                .setNegativeButton("Tutup", null)
+                .create();
+        sysfsDialog.show();
+        Window w = sysfsDialog.getWindow();
+        if (w != null) {
+            int bgId = getResources().getIdentifier(
+                    "dialog_rounded_bg", "drawable", getPackageName());
+            if (bgId != 0) {
+                w.setBackgroundDrawableResource(bgId);
+                w.getDecorView().setClipToOutline(true);
+            }
+            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.92),
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.75));
+        }
     }
 
     private static boolean isNoiseValue(String v) {
