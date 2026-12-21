@@ -1,6 +1,7 @@
 package com.charging.monitor;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -57,7 +58,10 @@ public class MainActivity extends Activity {
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
 
     private TextView statusView;
-    private TextView summaryView;
+    private TextView heroPercent;
+    private TextView heroStatus;
+    private TextView heroSub;
+    private final Map<String, TextView[]> metricViews = new LinkedHashMap<>();
     private TextView nodesView;
     private ProgressBar batteryBar;
     private CheckBox autoBox;
@@ -96,22 +100,49 @@ public class MainActivity extends Activity {
         statusView.setPadding(0, dp(8), 0, dp(8));
         root.addView(statusView);
 
-        summaryView = text("", 13, 0xFFE0E0E0, false);
-        summaryView.setTypeface(Typeface.MONOSPACE);
-        summaryView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable card = new GradientDrawable();
-        card.setColor(0xFF1B2836);
-        card.setCornerRadius(dp(10));
-        summaryView.setBackground(card);
-        root.addView(summaryView);
+        // Hero: % baterai besar + status + progress bar berwarna
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(16), dp(14), dp(16), dp(14));
+        hero.setBackground(cardBg(0xFF1E2A38));
+
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
+        heroPercent = text("--%", 40, Color.WHITE, true);
+        heroTop.addView(heroPercent);
+
+        LinearLayout heroTexts = new LinearLayout(this);
+        heroTexts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        htLp.leftMargin = dp(14);
+        heroTexts.setLayoutParams(htLp);
+        heroStatus = text("—", 18, Color.WHITE, true);
+        heroSub = text("", 13, 0xFF90A4AE, false);
+        heroTexts.addView(heroStatus);
+        heroTexts.addView(heroSub);
+        heroTop.addView(heroTexts);
+        hero.addView(heroTop);
 
         batteryBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         batteryBar.setMax(100);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
-        barLp.topMargin = dp(10);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(14));
+        barLp.topMargin = dp(12);
         batteryBar.setLayoutParams(barLp);
-        root.addView(batteryBar);
+        hero.addView(batteryBar);
+        root.addView(hero);
+
+        // Grid metrik 2 kolom × 3 baris
+        root.addView(metricRow(
+                metricCard("vbus", "VBUS", 0, dp(4)),
+                metricCard("arus", "ARUS", dp(4), 0)));
+        root.addView(metricRow(
+                metricCard("daya", "DAYA", 0, dp(4)),
+                metricCard("baterai", "BATERAI", dp(4), 0)));
+        root.addView(metricRow(
+                metricCard("suhu", "SUHU", 0, dp(4)),
+                metricCard("tipe", "TIPE CHARGER", dp(4), 0)));
 
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -173,6 +204,57 @@ public class MainActivity extends Activity {
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
+    }
+
+    private GradientDrawable cardBg(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(14));
+        return g;
+    }
+
+    private LinearLayout metricCard(String key, String label, int marginLeft, int marginRight) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(cardBg(0xFF1B2836));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = marginLeft;
+        lp.rightMargin = marginRight;
+        card.setLayoutParams(lp);
+
+        TextView value = text("--", 20, Color.WHITE, true);
+        value.setMaxLines(1);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView sub = text("", 11, 0xFF90A4AE, false);
+        sub.setMaxLines(2);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
+        card.addView(text(label, 11, 0xFF90A4AE, true));
+        card.addView(value);
+        card.addView(sub);
+        metricViews.put(key, new TextView[]{value, sub});
+        return card;
+    }
+
+    private LinearLayout metricRow(LinearLayout left, LinearLayout right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        row.setLayoutParams(lp);
+        row.addView(left);
+        row.addView(right);
+        return row;
+    }
+
+    private void setMetric(String key, String value, String sub) {
+        TextView[] v = metricViews.get(key);
+        if (v == null) return;
+        v[0].setText(value);
+        v[1].setText(sub == null ? "" : sub);
     }
 
     private int systemBarHeight(String dimen, int fallback) {
@@ -297,74 +379,84 @@ public class MainActivity extends Activity {
                 : "Root: GAGAL via su — izinkan app ini di KernelSU/Magisk, "
                   + "lalu tekan Refresh   •   fallback direct   •   " + now);
 
-        summaryView.setText(buildSummary(charger, battery));
-
-        Double cap = num(battery, "capacity");
-        batteryBar.setProgress(cap == null ? 0 : cap.intValue());
+        updateSummary(charger, battery);
 
         nodesView.setText(buildNodeList(charger));
         prevCharger = charger;
     }
 
-    private String buildSummary(Map<String, String> c, Map<String, String> b) {
-        StringBuilder sb = new StringBuilder();
+    private void updateSummary(Map<String, String> c, Map<String, String> b) {
+        Double capD = num(b, "capacity");
+        int cap = capD == null ? -1 : capD.intValue();
+        String status = b.get("status");
+        boolean charging = status != null && (status.equalsIgnoreCase("Charging")
+                || status.equalsIgnoreCase("Full"));
+
+        int color;
+        if (cap < 0) color = 0xFF90A4AE;
+        else if (!charging) color = 0xFF42A5F5;
+        else if (cap <= 10) color = 0xFFEF5350;
+        else if (cap <= 20) color = 0xFFFFA726;
+        else color = 0xFF66BB6A;
+
+        heroPercent.setText(cap < 0 ? "--%" : cap + "%");
+        heroPercent.setTextColor(color);
+        heroStatus.setText(status == null ? "Tidak ada data" : status);
+        heroStatus.setTextColor(color);
+
+        StringBuilder sub = new StringBuilder();
+        Double ttf = num(b, "time_to_full_now");
+        if (charging && ttf != null && ttf > 0)
+            sub.append("Penuh lagi ~").append(ttf.longValue()).append(" dtk");
+        if (b.get("cycle_count") != null) {
+            if (sub.length() > 0) sub.append("  •  ");
+            sub.append("Siklus ").append(b.get("cycle_count"));
+        }
+        heroSub.setText(sub.length() == 0 ? "—" : sub.toString());
+
+        batteryBar.setProgress(cap < 0 ? 0 : cap);
+        batteryBar.setProgressTintList(ColorStateList.valueOf(color));
+
         Double vbusMv = firstNum(c, "ADC_Charger_Voltage", "charger_voltage");
         Double ichgMa = firstNum(c, "ADC_Charging_Current", "charging_current");
         Double vbus = vbusMv == null ? null : vbusMv / 1000.0;
         Double ichg = ichgMa == null ? null : ichgMa / 1000.0;
 
-        String status = b.get("status");
-        String cap = b.get("capacity");
-        if (status != null) line(sb, "Status",
-                status + (cap != null ? " (" + cap + "%)" : ""));
-        if (vbus != null) line(sb, "VBUS",
-                fmt("%.2f V (%d mV)", vbus, vbusMv.longValue()));
-        if (ichg != null) line(sb, "Arus",
-                fmt("%.2f A (%d mA)", ichg, ichgMa.longValue()));
-        if (vbus != null && ichg != null)
-            line(sb, "Daya", fmt("%.1f W", vbus * ichg) + " (VBUS x I)");
+        setMetric("vbus", vbus == null ? "--" : fmt("%.2f V", vbus),
+                vbusMv == null ? "" : vbusMv.longValue() + " mV");
+        setMetric("arus", ichg == null ? "--" : fmt("%.2f A", ichg),
+                ichgMa == null ? "" : ichgMa.longValue() + " mA");
+        setMetric("daya", (vbus == null || ichg == null) ? "--" : fmt("%.1f W", vbus * ichg),
+                (vbus == null || ichg == null) ? "" : "VBUS x I");
 
         Double vbUv = num(b, "voltage_now");
         Double ibUa = num(b, "current_now");
-        if (vbUv != null) {
-            String v = fmt("%.3f V", vbUv / 1e6);
-            if (ibUa != null) v += fmt(" / %+.2f A (~%.1f W)",
-                    ibUa / 1e6, vbUv / 1e6 * Math.abs(ibUa) / 1e6);
-            line(sb, "Baterai", v);
-        }
+        String battSub = "";
+        if (ibUa != null) battSub = fmt("%+.2f A", ibUa / 1e6)
+                + (vbUv != null ? fmt(" (~%.1f W)", vbUv / 1e6 * Math.abs(ibUa) / 1e6) : "");
+        setMetric("baterai", vbUv == null ? "--" : fmt("%.3f V", vbUv / 1e6), battSub);
+
         Double temp = num(b, "temp");
-        if (temp != null) line(sb, "Suhu", fmt("%.1f C", temp / 10.0));
+        if (temp != null) setMetric("suhu", fmt("%.1f °C", temp / 10.0), "");
         else if (c.get("tran_bat_temp") != null)
-            line(sb, "Suhu", c.get("tran_bat_temp") + " C (tran_bat_temp)");
+            setMetric("suhu", c.get("tran_bat_temp") + " °C", "tran_bat_temp");
+        else setMetric("suhu", "--", "");
 
         String ct = c.get("Charger_Type");
         String pd = c.get("pd_type");
-        if (ct != null) line(sb, "Charger_Type", ct + (pd != null ? "  (" + pd + ")" : ""));
-        else if (pd != null) line(sb, "pd_type", pd);
-        if (c.get("Charging_mode") != null) line(sb, "Mode", c.get("Charging_mode"));
-        if (c.get("Pump_Express") != null) line(sb, "PumpExp", c.get("Pump_Express"));
-        if (c.get("enable_hv_charging") != null)
-            line(sb, "HV chg", c.get("enable_hv_charging"));
-        Double ic = num(c, "input_current");
-        if (ic != null) line(sb, "In limit", fmt("%.2f A", ic / 1e6));
-        if (c.get("adapter_capacity") != null)
-            line(sb, "Adapter", c.get("adapter_capacity"));
-        if (b.get("cycle_count") != null) line(sb, "Siklus", b.get("cycle_count"));
-        Double ttf = num(b, "time_to_full_now");
-        if (ttf != null && ttf > 0) line(sb, "Penuh", ttf.longValue() + " dtk");
-
-        if (sb.length() == 0)
-            sb.append("Tidak ada data charger_sysfs terbaca.\n")
-              .append("Root belum diizinkan untuk app ini.");
-        return sb.toString().trim();
+        String tipeValue = pd != null ? pd : (ct != null ? ct : "--");
+        // Charging_mode (ALG_NOT_RUNNING) tidak berguna — tidak ditampilkan.
+        String tipeSub = ct != null ? "Charger_Type " + ct : "";
+        setMetric("tipe", tipeValue, tipeSub);
     }
 
     private Spanned buildNodeList(Map<String, String> charger) {
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append("Semua node charger_sysfs (").append(String.valueOf(charger.size()))
-          .append(" file) — baris kuning = berubah\n\n");
         List<String> keys = new ArrayList<>(charger.keySet());
+        keys.removeIf(k -> k.equalsIgnoreCase("Charging_mode")); // sembunyikan ALG_NOT_RUNNING
         Collections.sort(keys);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        sb.append("Semua node charger_sysfs (").append(String.valueOf(keys.size()))
+          .append(" file) — baris kuning = berubah\n\n");
         int nameW = 0;
         for (String k : keys) nameW = Math.max(nameW, k.length());
         for (String k : keys) {
@@ -389,10 +481,6 @@ public class MainActivity extends Activity {
         if (v == null) return "";
         String s = v.replace("\n", " | ").trim();
         return s.length() <= limit ? s : s.substring(0, limit - 1) + "…";
-    }
-
-    private static void line(StringBuilder sb, String label, String value) {
-        sb.append(String.format(Locale.US, "%-13s %s", label + ":", value)).append('\n');
     }
 
     private static String fmt(String format, Object... args) {
