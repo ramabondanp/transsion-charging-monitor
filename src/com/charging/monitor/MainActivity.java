@@ -24,6 +24,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -73,6 +74,9 @@ public class MainActivity extends Activity {
     private GraphView graphView;
     private ProgressBar batteryBar;
     private CheckBox autoBox;
+    private final Button[] speedButtons = new Button[3];
+    private int currentSpeedMode = -1;
+    private int currentSpeedFront = 1;
 
     private Map<String, String> prevCharger;
     private boolean running;
@@ -179,6 +183,19 @@ public class MainActivity extends Activity {
         graphCard.addView(graphView);
         root.addView(graphCard);
 
+        // Tombol mode charging: tulis chgspeed_ctl (angka belakang = mode)
+        LinearLayout speedRow = new LinearLayout(this);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(8);
+        speedRow.setLayoutParams(srLp);
+        speedButtons[0] = speedButton("Hyper", 1, 0, dp(4));
+        speedButtons[1] = speedButton("Smart", 2, dp(4), dp(4));
+        speedButtons[2] = speedButton("Low-Temp", 3, dp(4), 0);
+        for (Button b : speedButtons) speedRow.addView(b);
+        root.addView(speedRow);
+
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams ctlLp = new LinearLayout.LayoutParams(
@@ -253,6 +270,77 @@ public class MainActivity extends Activity {
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
+    }
+
+    private Button speedButton(String label, final int mode, int marginLeft, int marginRight) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(13);
+        b.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = marginLeft;
+        lp.rightMargin = marginRight;
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> setChargeSpeed(mode));
+        return b;
+    }
+
+    private void updateSpeedButtons() {
+        for (int i = 0; i < speedButtons.length; i++) {
+            Button b = speedButtons[i];
+            if (b == null) continue;
+            boolean active = (i + 1) == currentSpeedMode;
+            b.setBackgroundTintList(ColorStateList.valueOf(active ? 0xFF2E7D32 : 0xFF37474F));
+        }
+    }
+
+    /** Tulis mode ke chgspeed_ctl via su (pertahankan angka depan), lalu read-back. */
+    private void setChargeSpeed(final int mode) {
+        exec.execute(() -> {
+            String val = currentSpeedFront + ":" + mode;
+            boolean ok = writeChargeSpeed(val, mode);
+            String label = chargeSpeedLabel(String.valueOf(mode));
+            ui.post(() -> {
+                Toast.makeText(this,
+                        ok ? "Speed: " + label : "Gagal mengubah speed",
+                        Toast.LENGTH_SHORT).show();
+                refreshAsync();
+            });
+        });
+    }
+
+    private boolean writeChargeSpeed(String val, int expectMode) {
+        String node = CHARGER_DIR + "/chgspeed_ctl";
+        if (!runSu("printf %s '" + val + "' > " + node)) return false;
+        return chargeSpeedMode(runSuRead(node)) == expectMode;
+    }
+
+    private String runSuRead(String path) {
+        return runSuOutput("cat " + path);
+    }
+
+    private boolean runSu(String cmd) {
+        return runSuOutput(cmd) != null;
+    }
+
+    private String runSuOutput(String cmd) {
+        try {
+            Process p = new ProcessBuilder("su", "-c", cmd)
+                    .redirectErrorStream(true).start();
+            StringBuilder out = new StringBuilder();
+            BufferedReader br = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = br.readLine()) != null) out.append(line).append('\n');
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            return out.toString().trim();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private GradientDrawable cardBg(int color) {
@@ -514,7 +602,14 @@ public class MainActivity extends Activity {
         String pd = c.get("pd_type");
         String tipeValue = pd != null ? pd : (ct != null ? ct : "--");
         // Charging_mode (ALG_NOT_RUNNING) tidak berguna — tidak ditampilkan.
-        String tipeSub = ct != null ? "Charger_Type " + ct : "";
+        // chgspeed_ctl "x:y": angka belakang y=1 hyper, 2 normal/smart, 3 low-temp.
+        String tipeSub = "";
+        String speed = chargeSpeedLabel(c.get("chgspeed_ctl"));
+        currentSpeedMode = chargeSpeedMode(c.get("chgspeed_ctl"));
+        currentSpeedFront = chargeSpeedFront(c.get("chgspeed_ctl"));
+        updateSpeedButtons();
+        if (speed != null) tipeSub = speed;
+        if (ct != null) tipeSub += (tipeSub.isEmpty() ? "" : " • ") + "Type " + ct;
         setMetric("tipe", tipeValue, tipeSub);
     }
 
@@ -666,6 +761,37 @@ public class MainActivity extends Activity {
         if (v == null) return "";
         String s = v.replace("\n", " | ").trim();
         return s.length() <= limit ? s : s.substring(0, limit - 1) + "…";
+    }
+
+    /** chgspeed_ctl format "x:y" (mis. "1:1"): angka belakang y yang jadi mode. */
+    private static int chargeSpeedMode(String raw) {
+        if (raw == null) return -1;
+        String[] parts = raw.trim().split("[:\\s]+");
+        try {
+            return Integer.parseInt(parts[parts.length - 1]);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static int chargeSpeedFront(String raw) {
+        if (raw == null) return 1;
+        String[] parts = raw.trim().split("[:\\s]+");
+        try {
+            return Integer.parseInt(parts[0]);
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    private static String chargeSpeedLabel(String raw) {
+        int mode = chargeSpeedMode(raw);
+        switch (mode) {
+            case 1: return "Hyper Charging";
+            case 2: return "Normal/Smart Charging";
+            case 3: return "Low-Temp Charging";
+            default: return (mode == -1 || raw == null) ? null : "Mode " + raw.trim();
+        }
     }
 
     /** 3957 -> "65 mnt 57 dtk"; di bawah 1 menit tetap "45 dtk". */
