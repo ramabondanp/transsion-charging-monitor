@@ -26,9 +26,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileReader;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -38,8 +40,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -80,6 +84,16 @@ public class MainActivity extends Activity {
     private boolean running;
     private final java.util.concurrent.atomic.AtomicBoolean inFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    // Shell root persisten: satu proses `su` interaktif dipakai ulang.
+    // Semua akses hanya dari executor thread, diserialisasi oleh rootLock.
+    private static final String ROOT_EOF = (char) 0 + "__ROOT_EOF__";
+    private final Object rootLock = new Object();
+    private volatile Process rootProcess;
+    private volatile boolean rootClosed;
+    private BufferedWriter rootWriter;
+    private BlockingQueue<String> rootQueue;
+    private int rootSeq;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -238,6 +252,16 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onDestroy() {
+        running = false;
+        ui.removeCallbacks(tick);
+        rootClosed = true;
+        Process p = rootProcess;
+        if (p != null) p.destroyForcibly();
+        exec.shutdownNow();
+        super.onDestroy();
+    }
+
     private TextView text(String s, int sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -299,7 +323,14 @@ public class MainActivity extends Activity {
         return runSuOutput(cmd) != null;
     }
 
+    /** Utamakan shell persisten; bila gagal, fallback ke `su -c` sekali jalan. */
     private String runSuOutput(String cmd) {
+        String r = runPersistent(cmd);
+        if (r != null) return r;
+        return runSuOnce(cmd);
+    }
+
+    private String runSuOnce(String cmd) {
         try {
             Process p = new ProcessBuilder("su", "-c", cmd)
                     .redirectErrorStream(true).start();
@@ -316,6 +347,86 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Jalankan satu perintah di shell root persisten, tunggu sentinel
+     * bernomor sebagai penanda selesai. Timeout 3 dtk: shell dihancurkan
+     * (poll berikutnya spawn ulang). Mengembalikan null bila gagal.
+     */
+    private String runPersistent(String cmd) {
+        synchronized (rootLock) {
+            if (rootClosed) return null;
+            try {
+                ensureRootShellLocked();
+                String sentinel = "__DONE_" + (++rootSeq) + "__";
+                rootWriter.write(cmd + "; echo " + sentinel + "\n");
+                rootWriter.flush();
+                StringBuilder out = new StringBuilder();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (true) {
+                    long remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    if (remainMs <= 0) throw new IllegalStateException("timeout");
+                    String line = rootQueue.poll(remainMs, TimeUnit.MILLISECONDS);
+                    if (line == null || ROOT_EOF.equals(line))
+                        throw new IllegalStateException("shell mati/timeout");
+                    if (line.trim().equals(sentinel)) return out.toString().trim();
+                    out.append(line).append('\n');
+                }
+            } catch (Exception e) {
+                destroyRootShellLocked();
+                return null;
+            }
+        }
+    }
+
+    private void ensureRootShellLocked() throws Exception {
+        if (rootProcess != null && rootProcess.isAlive()) return;
+        BlockingQueue<String> q = new LinkedBlockingQueue<>();
+        rootQueue = q;
+        Process p = new ProcessBuilder("su")
+                .redirectErrorStream(false).start();
+        rootProcess = p;
+        rootWriter = new BufferedWriter(
+                new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+        // Reader stdout -> queue (poll membaca dari sini dengan timeout)
+        Thread reader = new Thread(() -> {
+            try {
+                BufferedReader br = new BufferedReader(
+                        new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+                String line;
+                while ((line = br.readLine()) != null) q.offer(line);
+            } catch (Exception ignored) {
+            }
+            q.offer(ROOT_EOF);
+        });
+        reader.setDaemon(true);
+        reader.start();
+        // Kuras stderr agar pipe tidak penuh; isinya tidak dipakai
+        Thread errDrain = new Thread(() -> {
+            try {
+                byte[] buf = new byte[1024];
+                while (p.getErrorStream().read(buf) != -1) {
+                    // buang
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        errDrain.setDaemon(true);
+        errDrain.start();
+    }
+
+    private void destroyRootShellLocked() {
+        try {
+            if (rootWriter != null) rootWriter.close();
+        } catch (Exception ignored) {
+        }
+        if (rootProcess != null) {
+            rootProcess.destroyForcibly();
+            rootProcess = null;
+        }
+        rootWriter = null;
+        rootQueue = null;
     }
 
     private GradientDrawable cardBg(int color) {
@@ -407,16 +518,28 @@ public class MainActivity extends Activity {
         return s;
     }
 
-    /**
-     * Satu panggilan `su` untuk semua file: satu proses `head -v` membaca
-     * semua file sekaligus (header ==> path <== per file).
-     * Cara lama (printf + cat per file) butuh ~4,3 dtk/poll; cara ini ~0,07 dtk.
-     */
-    private Map<String, String> readViaRoot() {
-        String script =
-                "set --; for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/*; do "
+    private String headCommand() {
+        return "set --; for f in " + CHARGER_DIR + "/* " + BATTERY_DIR + "/*; do "
               + "[ -f \"$f\" ] && set -- \"$@\" \"$f\"; done; "
               + "[ $# -gt 0 ] && head -v -n 1000 \"$@\" 2>/dev/null; true";
+    }
+
+    /**
+     * Baca semua node charger+battery: utamakan shell persisten,
+     * fallback ke satu panggilan `su -c` berisi satu proses `head -v`
+     * (header ==> path <== per file; cara lama printf+cat ~4,3 dtk/poll).
+     */
+    private Map<String, String> readViaRoot() {
+        String dump = runPersistent(headCommand());
+        if (dump != null) {
+            Map<String, String> parsed = parseDump(dump);
+            if (!parsed.isEmpty()) return parsed;
+        }
+        return readViaRootOnce();
+    }
+
+    private Map<String, String> readViaRootOnce() {
+        String script = headCommand();
         try {
             Process p = new ProcessBuilder("su", "-c", script)
                     .redirectErrorStream(true).start();
