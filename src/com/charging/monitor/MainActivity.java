@@ -429,7 +429,14 @@ public class MainActivity extends Activity {
         StringBuilder sub = new StringBuilder();
         Double ttf = num(b, "time_to_full_now");
         if (charging && ttf != null && ttf > 0)
-            sub.append("Penuh lagi ~").append(ttf.longValue()).append(" dtk");
+            sub.append("Penuh lagi ~").append(formatDuration(ttf.longValue()));
+
+        Double chargeFull = num(b, "charge_full"); // uAh, kapasitas penuh
+        if (chargeFull == null) chargeFull = num(b, "charge_full_design");
+        if (chargeFull != null && chargeFull > 0) {
+            if (sub.length() > 0) sub.append("  •  ");
+            sub.append(fmt("%,d mAh", chargeFull.longValue() / 1000));
+        }
         if (b.get("cycle_count") != null) {
             if (sub.length() > 0) sub.append("  •  ");
             sub.append("Siklus ").append(b.get("cycle_count"));
@@ -519,6 +526,12 @@ public class MainActivity extends Activity {
         if (v == null) return "";
         String s = v.replace("\n", " | ").trim();
         return s.length() <= limit ? s : s.substring(0, limit - 1) + "…";
+    }
+
+    /** 3957 -> "65 mnt 57 dtk"; di bawah 1 menit tetap "45 dtk". */
+    private static String formatDuration(long sec) {
+        if (sec < 60) return sec + " dtk";
+        return (sec / 60) + " mnt " + (sec % 60) + " dtk";
     }
 
     private static String fmt(String format, Object... args) {
