@@ -259,11 +259,35 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private GradientDrawable buttonBg(boolean active, boolean enabled) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setCornerRadius(dp(14));
+        if (!enabled) {
+            g.setColor(0xFF121A24);
+        } else if (active) {
+            g.setColor(0xFF2E7D32);
+            g.setStroke(dp(1), 0xFF66BB6A);
+        } else {
+            g.setColor(0xFF1B2836);
+            g.setStroke(dp(1), 0xFF37474F);
+        }
+        return g;
+    }
+
     private Button speedButton(String label, final int mode, int marginLeft, int marginRight) {
         Button b = new Button(this);
         b.setText(label);
         b.setTextSize(13);
-        b.setTextColor(Color.WHITE);
+        b.setAllCaps(false);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(0xFFB0BEC5);
+        b.setElevation(0f);
+        b.setStateListAnimator(null);
+        b.setBackgroundTintList(null);
+        b.setBackground(buttonBg(false, true));
+        b.setMinimumHeight(dp(44));
+        b.setPadding(dp(8), dp(10), dp(8), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         lp.leftMargin = marginLeft;
@@ -279,7 +303,9 @@ public class MainActivity extends Activity {
             if (b == null) continue;
             boolean active = chargerPlugged && (i + 1) == currentSpeedMode;
             b.setEnabled(chargerPlugged);
-            b.setBackgroundTintList(ColorStateList.valueOf(active ? 0xFF2E7D32 : 0xFF37474F));
+            b.setBackground(buttonBg(active, chargerPlugged));
+            b.setTextColor(!chargerPlugged ? 0xFF607080
+                    : active ? Color.WHITE : 0xFFB0BEC5);
         }
     }
 
